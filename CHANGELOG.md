@@ -1,3 +1,12 @@
+## [5.0.12](https://github.com/mmpro/ac-ip/compare/v5.0.11..v5.0.12) (2026-11-29 15:13:43)
+
+
+### Chores
+
+
+* **App:** Updated packages | MP | [d1b159cc5d853627258410748d3b1432d0588e13](https://github.com/mmpro/ac-ip/commit/d1b159cc5d853627258410748d3b1432d0588e13)    
+Updated packages  
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 ## [5.0.11](https://github.com/mmpro/ac-ip/compare/v5.0.10..v5.0.11) (2026-11-29 14:20:29)
 
 
