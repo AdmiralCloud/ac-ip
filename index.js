@@ -5,14 +5,43 @@ const { ACError } = require('ac-custom-error')
 
 const acip = function () {
 
+  // canonical form of an IPv4-mapped IPv6 address (::ffff:a.b.c.d) -> last 32 bit are the IPv4 address
+  const ipv4MappedRegex = /^0000:0000:0000:0000:0000:ffff:([0-9a-f]{4}):([0-9a-f]{4})$/
+
+  /**
+   * Node/Express report IPv4 clients of a dual-stack socket as IPv4-mapped IPv6 (e.g. ::ffff:10.1.2.3).
+   * Those are converted to a real IPv4 address, so private/special checks and anonymizing work as for IPv4.
+   * Addresses with a prefix (CIDR) are left untouched.
+   */
+  const unwrapIPv4Mapped = (address, ip) => {
+    if (!(address instanceof Address6) || _.includes(ip, '/')) { return address }
+    const match = address.canonicalForm().match(ipv4MappedRegex)
+    if (!match) { return address }
+    const high = parseInt(match[1], 16)
+    const low = parseInt(match[2], 16)
+    return new Address4([high >> 8, high & 255, low >> 8, low & 255].join('.'))
+  }
+
   const prepIP = ({ ip }) => {
     const AddressClass = ip.includes(':') ? Address6 : Address4
     try {
       const address = new AddressClass(_.trim(ip))
-      return address
+      return unwrapIPv4Mapped(address, ip)
     }
     catch (e) {
       throw new ACError(e?.message)
+    }
+  }
+
+  // returns the plain IPv4 for IPv4-mapped IPv6 addresses - everything else is returned unchanged
+  const normalizeIP = (ip) => {
+    if (!_.isString(ip) || !ip.includes(':')) { return ip }
+    try {
+      const address = prepIP({ ip })
+      return address instanceof Address4 ? address.address : ip
+    }
+    catch {
+      return ip
     }
   }
 
@@ -50,7 +79,7 @@ const acip = function () {
       })
       ip = finalIP
     }
-    return ip
+    return normalizeIP(ip)
   }
 
   /**
@@ -142,7 +171,8 @@ const acip = function () {
 
     // If IP is given, check if we have a match
     try {
-      const ipAddress = ip.includes(':') ? new Address6(ip) : new Address4(ip)
+      const rawAddress = ip.includes(':') ? new Address6(ip) : new Address4(ip)
+      const ipAddress = unwrapIPv4Mapped(rawAddress, ip)
     
       const match = _.some(cidr, item => {
         const cidrAddress = item.cidr.includes(':') ? new Address6(item.cidr) : new Address4(item.cidr);
@@ -186,9 +216,10 @@ const acip = function () {
 
     try {
       const ipToAnonymize = prepIP({ ip })
-      const separator = ipToAnonymize.v4 ? '.' : ':'
-      const partsToKeep = ipToAnonymize.v4 ? 2 : 4
-      const totalParts = ipToAnonymize.v4 ? 4 : 8
+      const isV4 = ipToAnonymize instanceof Address4
+      const separator = isV4 ? '.' : ':'
+      const partsToKeep = isV4 ? 2 : 4
+      const totalParts = isV4 ? 4 : 8
       const parts = ipToAnonymize.parsedAddress
       const maskedParts = [
         ...parts.slice(0, partsToKeep),
@@ -206,7 +237,7 @@ const acip = function () {
 
   const isPrivateIP = (ip) => {
     const ipToCheck = prepIP({ ip })
-    if (ipToCheck.v4 === true) {
+    if (ipToCheck instanceof Address4) {
       return (
         ipToCheck.isInSubnet(new Address4('10.0.0.0/8')) ||
         ipToCheck.isInSubnet(new Address4('172.16.0.0/12')) ||
@@ -214,7 +245,7 @@ const acip = function () {
         ipToCheck.isInSubnet(new Address4('127.0.0.0/8'))
       )
     }
-    else if (ipToCheck.v4 === false && ipToCheck.isInSubnet(new Address6('fc00::/7'))) {
+    else if (ipToCheck.isInSubnet(new Address6('fc00::/7'))) {
       return true
     }
     else {
@@ -233,7 +264,7 @@ const acip = function () {
   const isSpecialIP = (ip) => {
     const ipToCheck = prepIP({ ip })
   
-    if (ipToCheck.v4 === true) {
+    if (ipToCheck instanceof Address4) {
       return (
         // Private IPv4
         ipToCheck.isInSubnet(new Address4('10.0.0.0/8')) ||
@@ -249,7 +280,7 @@ const acip = function () {
         ipToCheck.isInSubnet(new Address4('240.0.0.0/4'))
       )
     } 
-    else if (ipToCheck.v4 === false) {
+    else {
       return (
         // Unique Local Address (private) IPv6
         ipToCheck.isInSubnet(new Address6('fc00::/7')) ||
@@ -259,7 +290,6 @@ const acip = function () {
         ipToCheck.isInSubnet(new Address6('fe80::/10')) ||
         // Other special IPv6 ranges
         ipToCheck.isInSubnet(new Address6('::/128')) ||
-        ipToCheck.isInSubnet(new Address6('::ffff:0:0/96')) || // IPv4-mapped
         ipToCheck.isInSubnet(new Address6('100::/64')) ||
         ipToCheck.isInSubnet(new Address6('2001::/32')) || // Teredo
         ipToCheck.isInSubnet(new Address6('2001:20::/28')) || // ORCHIDv2
